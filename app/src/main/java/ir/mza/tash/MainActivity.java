@@ -23,9 +23,6 @@ import android.os.Environment;
 import android.os.Message;
 import android.provider.Settings;
 import android.view.View;
-import android.view.WindowInsets;
-import android.view.WindowInsetsController;
-import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.PermissionRequest;
@@ -77,7 +74,6 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
-        hideSystemUi();
         webView = findViewById(R.id.webview);
         progressBar = findViewById(R.id.progress);
         offlineOverlay = findViewById(R.id.offlineOverlay);
@@ -193,38 +189,6 @@ public class MainActivity extends AppCompatActivity {
         }
         if (hasMicPermission()) webView.loadUrl(SITE_URL);
         else ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC_ON_START);
-    }
-
-
-    private void hideSystemUi() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                getWindow().setDecorFitsSystemWindows(false);
-                WindowInsetsController c = getWindow().getInsetsController();
-                if (c != null) {
-                    c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                    c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                }
-            } else {
-                getWindow().setFlags(
-                        WindowManager.LayoutParams.FLAG_FULLSCREEN,
-                        WindowManager.LayoutParams.FLAG_FULLSCREEN);
-                View decor = getWindow().getDecorView();
-                decor.setSystemUiVisibility(
-                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                                | View.SYSTEM_UI_FLAG_FULLSCREEN
-                                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
-            }
-        } catch (Exception ignored) {}
-    }
-
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) hideSystemUi();
     }
 
     private boolean isOnline() {
@@ -437,26 +401,20 @@ public class MainActivity extends AppCompatActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-        if (requestCode == REQ_MIC_ON_START) {
-            if (!granted) Toast.makeText(this, R.string.mic_denied, Toast.LENGTH_LONG).show();
-            if (isOnline()) webView.loadUrl(SITE_URL);
-            else showOffline();
-            return;
-        }
         if (requestCode == REQ_WEB_PERMISSIONS && pendingWebPermissionRequest != null) {
-            if (granted) pendingWebPermissionRequest.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
-            else {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                pendingWebPermissionRequest.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            } else {
                 pendingWebPermissionRequest.deny();
-                Toast.makeText(this, R.string.mic_denied, Toast.LENGTH_LONG).show();
             }
             pendingWebPermissionRequest = null;
-            return;
-        }
-        if (requestCode == REQ_STORAGE) {
-            if (granted && pendingDownloadUrl != null) {
+        } else if (requestCode == REQ_MIC_ON_START) {
+            if (hasMicPermission()) webView.loadUrl(SITE_URL);
+            else Toast.makeText(this, R.string.mic_required, Toast.LENGTH_LONG).show();
+        } else if (requestCode == REQ_STORAGE && pendingDownloadUrl != null) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 enqueueDownload(pendingDownloadUrl, pendingDownloadDisposition, pendingDownloadMime);
-            } else if (!granted) {
+            } else {
                 Toast.makeText(this, R.string.download_permission_denied, Toast.LENGTH_LONG).show();
             }
             pendingDownloadUrl = null;
@@ -495,7 +453,6 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        hideSystemUi();
         if (isOnline() && offlineOverlay != null && offlineOverlay.getVisibility() == View.VISIBLE) {
             hideOffline();
             if (webView.getUrl() == null || webView.getUrl().isEmpty()) webView.loadUrl(SITE_URL);
@@ -530,4 +487,3 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
-
