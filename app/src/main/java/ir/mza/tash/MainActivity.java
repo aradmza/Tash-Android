@@ -21,7 +21,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Message;
-import android.provider.Settings;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
@@ -56,7 +55,6 @@ public class MainActivity extends AppCompatActivity {
     private static final int REQ_WEB_PERMISSIONS = 2001;
     private static final int REQ_MIC_ON_START = 2002;
     private static final int REQ_STORAGE = 2003;
-    private static final int REQ_INSTALL = 2004;
 
     private WebView webView;
     private ProgressBar progressBar;
@@ -256,18 +254,6 @@ public class MainActivity extends AppCompatActivity {
             open.setDataAndType(contentUri, type);
             open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-
-            if (type != null && type.equals("application/vnd.android.package-archive")) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
-                    Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            Uri.parse("package:" + getPackageName()));
-                    startActivity(settings);
-                    Toast.makeText(this, R.string.allow_install, Toast.LENGTH_LONG).show();
-                    return;
-                }
-                open.setAction(Intent.ACTION_INSTALL_PACKAGE);
-                open.putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true);
-            }
 
             try {
                 startActivity(open);
