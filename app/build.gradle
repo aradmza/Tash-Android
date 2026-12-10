@@ -10,8 +10,8 @@ android {
         applicationId "ir.mza.tash"
         minSdk 21
         targetSdk 34
-        versionCode 25
-        versionName "1.4.8"
+        versionCode 26
+        versionName "1.4.9"
     }
 
     flavorDimensions "market"
@@ -30,11 +30,6 @@ android {
             dimension "market"
             buildConfigField "String", "MARKET", "\"bazaar\""
             buildConfigField "String", "IAB_PUBLIC_KEY", "\"\""
-            manifestPlaceholders = [
-                marketApplicationId: "",
-                marketBindAddress  : "",
-                marketPermission   : ""
-            ]
         }
     }
 
@@ -79,6 +74,6 @@ dependencies {
     implementation 'androidx.core:core:1.13.1'
     implementation 'androidx.webkit:webkit:1.11.0'
 
-    // Myket Billing
-    implementation 'ir.myket:billing:2.3'
+    // Myket Billing — only in the Myket APK (Bazaar build no longer pulls it in)
+    myketImplementation 'ir.myket:billing:2.3'
 }

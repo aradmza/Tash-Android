@@ -12,5 +12,7 @@
     <string name="offline_close">بستن</string>
     <string name="offline_still">هنوز اینترنت وصل نیست</string>
     <string name="allow_install">برای نصب APK، اجازه نصب از منابع ناشناخته را فعال کنید</string>
+    <string name="mic_required">برای ارسال پیام صوتی، دسترسی میکروفون را از تنظیمات بدهید.</string>
+    <string name="billing_soon">پرداخت در این نسخه به‌زودی فعال می‌شود</string>
     <string name="no_app_to_open">برنامه‌ای برای باز کردن این فایل پیدا نشد</string>
 </resources>

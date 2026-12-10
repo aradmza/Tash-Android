@@ -10,7 +10,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
-import android.database.Cursor;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -22,13 +21,16 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Message;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
-import android.webkit.DownloadListener;
 import android.webkit.PermissionRequest;
 import android.webkit.SslErrorHandler;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -38,13 +40,16 @@ import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
-import androidx.core.content.FileProvider;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
-import java.io.File;
+import java.net.URISyntaxException;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -53,12 +58,14 @@ public class MainActivity extends AppCompatActivity {
     private static final String SITE_URL = "https://tashweb.ir/";
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_WEB_PERMISSIONS = 2001;
-    private static final int REQ_MIC_ON_START = 2002;
     private static final int REQ_STORAGE = 2003;
 
     private WebView webView;
     private ProgressBar progressBar;
     private FrameLayout offlineOverlay;
+    private FrameLayout fullscreenContainer;
+    private View customView;
+    private WebChromeClient.CustomViewCallback customViewCallback;
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingWebPermissionRequest;
     private String pendingDownloadUrl;
@@ -66,22 +73,26 @@ public class MainActivity extends AppCompatActivity {
     private String pendingDownloadDisposition;
     private final Map<Long, String> downloadIds = new HashMap<>();
     private BroadcastReceiver downloadReceiver;
+    private BillingBridge billing;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        showSystemBars();
+
         webView = findViewById(R.id.webview);
         progressBar = findViewById(R.id.progress);
         offlineOverlay = findViewById(R.id.offlineOverlay);
+        fullscreenContainer = findViewById(R.id.fullscreenContainer);
         Button btnRetry = findViewById(R.id.btnRetry);
         Button btnClose = findViewById(R.id.btnOfflineClose);
 
         btnRetry.setOnClickListener(v -> {
             if (isOnline()) {
                 hideOffline();
-                webView.reload();
+                loadOrReload();
             } else {
                 Toast.makeText(this, R.string.offline_still, Toast.LENGTH_SHORT).show();
             }
@@ -101,10 +112,13 @@ public class MainActivity extends AppCompatActivity {
         settings.setUseWideViewPort(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setSupportMultipleWindows(true);
-        settings.setAllowFileAccess(true);
+        // The site never needs local file:// access; uploads go through content:// URIs.
+        settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(true);
 
         webView.addJavascriptInterface(new TashDownloadBridge(), "TashAndroid");
+        billing = new BillingBridge(this);
+        webView.addJavascriptInterface(billing, "TashBilling");
 
         webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) ->
                 enqueueDownload(url, contentDisposition, mimeType));
@@ -112,7 +126,7 @@ public class MainActivity extends AppCompatActivity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return handleUrl(view, request.getUrl());
+                return handleUrl(request.getUrl());
             }
 
             @Override
@@ -128,8 +142,15 @@ public class MainActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                // Only the main page matters; a failed image or script must not cover the app.
+                if (request.isForMainFrame() && !isOnline()) showOffline();
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
             public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
-                if (!isOnline()) showOffline();
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M && !isOnline()) showOffline();
             }
 
             @Override
@@ -151,7 +172,8 @@ public class MainActivity extends AppCompatActivity {
                 popup.setWebViewClient(new WebViewClient() {
                     @Override
                     public boolean shouldOverrideUrlLoading(WebView popupView, WebResourceRequest request) {
-                        handleUrl(webView, request.getUrl());
+                        Uri uri = request.getUrl();
+                        if (!handleUrl(uri)) webView.loadUrl(uri.toString());
                         return true;
                     }
                 });
@@ -163,6 +185,8 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                // An unanswered previous callback makes WebView ignore every later upload tap.
+                if (filePathCallback != null) filePathCallback.onReceiveValue(null);
                 filePathCallback = callback;
                 try {
                     startActivityForResult(params.createIntent(), REQ_FILE_CHOOSER);
@@ -177,6 +201,41 @@ public class MainActivity extends AppCompatActivity {
             public void onPermissionRequest(final PermissionRequest request) {
                 runOnUiThread(() -> handleWebPermission(request));
             }
+
+            // Fullscreen only while a video is playing fullscreen; bars come back afterwards.
+            @Override
+            public void onShowCustomView(View view, CustomViewCallback callback) {
+                if (customView != null) {
+                    callback.onCustomViewHidden();
+                    return;
+                }
+                customView = view;
+                customViewCallback = callback;
+                fullscreenContainer.addView(view, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                fullscreenContainer.setVisibility(View.VISIBLE);
+                hideSystemBarsForVideo();
+            }
+
+            @Override
+            public void onHideCustomView() {
+                exitVideoFullscreen();
+            }
+        });
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (customView != null) {
+                    exitVideoFullscreen();
+                } else if (offlineOverlay.getVisibility() == View.VISIBLE) {
+                    finish();
+                } else if (webView.canGoBack()) {
+                    webView.goBack();
+                } else {
+                    finish();
+                }
+            }
         });
 
         registerDownloadReceiver();
@@ -185,8 +244,51 @@ public class MainActivity extends AppCompatActivity {
             showOffline();
             return;
         }
-        if (hasMicPermission()) webView.loadUrl(SITE_URL);
-        else ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC_ON_START);
+        // The site opens straight away; the microphone is asked for only when the user records audio.
+        if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
+            webView.loadUrl(SITE_URL);
+        }
+    }
+
+    /** Forces normal (non-fullscreen) mode: status bar and navigation bar visible, content below them. */
+    private void showSystemBars() {
+        Window window = getWindow();
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN
+                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                | WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
+                | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+        window.addFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
+        WindowCompat.setDecorFitsSystemWindows(window, true);
+        WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(window, window.getDecorView());
+        controller.show(WindowInsetsCompat.Type.systemBars());
+        controller.setAppearanceLightStatusBars(false);
+        controller.setAppearanceLightNavigationBars(false);
+    }
+
+    private void hideSystemBarsForVideo() {
+        Window window = getWindow();
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
+        WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(window, window.getDecorView());
+        controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        controller.hide(WindowInsetsCompat.Type.systemBars());
+    }
+
+    private void exitVideoFullscreen() {
+        if (customView == null) return;
+        fullscreenContainer.removeView(customView);
+        fullscreenContainer.setVisibility(View.GONE);
+        customView = null;
+        if (customViewCallback != null) customViewCallback.onCustomViewHidden();
+        customViewCallback = null;
+        showSystemBars();
+    }
+
+    private void loadOrReload() {
+        String current = webView.getUrl();
+        if (current == null || current.isEmpty() || current.startsWith("about:")) webView.loadUrl(SITE_URL);
+        else webView.reload();
     }
 
     private boolean isOnline() {
@@ -196,9 +298,9 @@ public class MainActivity extends AppCompatActivity {
             Network net = cm.getActiveNetwork();
             if (net == null) return false;
             NetworkCapabilities caps = cm.getNetworkCapabilities(net);
-            return caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
+            // Any network with internet counts, VPN included. VALIDATED is deliberately not
+            // required: Android's check uses Google servers, which often fail in Iran.
+            return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
         }
         NetworkInfo info = cm.getActiveNetworkInfo();
         return info != null && info.isConnected();
@@ -222,71 +324,44 @@ public class MainActivity extends AppCompatActivity {
                 openDownloaded(id, mime);
             }
         };
-        IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(downloadReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(downloadReceiver, filter);
-        }
+        // DOWNLOAD_COMPLETE comes from the system download app, a different process.
+        // With NOT_EXPORTED it never arrives on Android 14, so the file never opened.
+        ContextCompat.registerReceiver(this, downloadReceiver,
+                new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+                ContextCompat.RECEIVER_EXPORTED);
     }
 
     private void openDownloaded(long id, String mime) {
         DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
         if (dm == null) return;
-        DownloadManager.Query q = new DownloadManager.Query();
-        q.setFilterById(id);
-        try (Cursor c = dm.query(q)) {
-            if (c == null || !c.moveToFirst()) return;
-            int status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
-            if (status != DownloadManager.STATUS_SUCCESSFUL) return;
-            String local = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI));
-            if (local == null) return;
-            Uri uri = Uri.parse(local);
-            File file = null;
-            if ("file".equals(uri.getScheme())) file = new File(uri.getPath());
-            if (file == null || !file.exists()) return;
+        try {
+            // content:// URI from DownloadManager works under scoped storage (Android 10+),
+            // unlike reading the file path directly.
+            Uri uri = dm.getUriForDownloadedFile(id);
+            if (uri == null) return;
+            String type = dm.getMimeTypeForDownloadedFile(id);
+            if (type == null || type.isEmpty()) type = mime;
+            if (type == null || type.isEmpty()) type = "*/*";
 
-            String type = mime;
-            if (type == null || type.isEmpty()) type = guessMime(file.getName());
-
-            Uri contentUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
             Intent open = new Intent(Intent.ACTION_VIEW);
-            open.setDataAndType(contentUri, type);
+            open.setDataAndType(uri, type);
             open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-
-            try {
-                startActivity(open);
-            } catch (ActivityNotFoundException e) {
-                Toast.makeText(this, R.string.no_app_to_open, Toast.LENGTH_SHORT).show();
-            }
-        } catch (Exception ignored) {}
-    }
-
-    private String guessMime(String name) {
-        String n = name == null ? "" : name.toLowerCase();
-        if (n.endsWith(".pdf")) return "application/pdf";
-        if (n.endsWith(".jpg") || n.endsWith(".jpeg")) return "image/jpeg";
-        if (n.endsWith(".png")) return "image/png";
-        if (n.endsWith(".gif")) return "image/gif";
-        if (n.endsWith(".webp")) return "image/webp";
-        if (n.endsWith(".mp4")) return "video/mp4";
-        if (n.endsWith(".webm")) return "video/webm";
-        if (n.endsWith(".mp3")) return "audio/mpeg";
-        if (n.endsWith(".apk")) return "application/vnd.android.package-archive";
-        if (n.endsWith(".zip")) return "application/zip";
-        if (n.endsWith(".txt")) return "text/plain";
-        return "*/*";
+            startActivity(open);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.no_app_to_open, Toast.LENGTH_SHORT).show();
+        } catch (Exception ignored) {
+        }
     }
 
     private boolean isOpenable(String name, String mime) {
         String n = name == null ? "" : name.toLowerCase();
         if (n.endsWith(".pdf") || n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png")
                 || n.endsWith(".gif") || n.endsWith(".webp") || n.endsWith(".mp4")
-                || n.endsWith(".mp3") || n.endsWith(".apk") || n.endsWith(".txt")) return true;
+                || n.endsWith(".mp3") || n.endsWith(".txt")) return true;
         if (mime == null) return false;
         return mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/")
-                || mime.equals("application/pdf") || mime.equals("application/vnd.android.package-archive");
+                || mime.equals("application/pdf");
     }
 
     private void enqueueDownload(String url, String contentDisposition, String mimeType) {
@@ -320,7 +395,7 @@ public class MainActivity extends AppCompatActivity {
             request.addRequestHeader("User-Agent", webView.getSettings().getUserAgentString());
             request.setDescription(getString(R.string.download_desc));
             request.setTitle(fileName);
-            request.allowScanningByMediaScanner();
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) request.allowScanningByMediaScanner();
             request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
 
@@ -341,23 +416,56 @@ public class MainActivity extends AppCompatActivity {
                 != PackageManager.PERMISSION_GRANTED;
     }
 
-    private boolean handleUrl(WebView view, Uri uri) {
+    /**
+     * @return true when the app handled the link itself, false to let WebView load it normally
+     * (keeps redirects and the back history correct).
+     */
+    private boolean handleUrl(Uri uri) {
         if (uri == null) return false;
-        if (!isOnline()) {
-            showOffline();
-            return true;
-        }
-        String scheme = uri.getScheme();
-        if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
+        if (scheme.isEmpty() || "about".equals(scheme) || "javascript".equals(scheme)
+                || "data".equals(scheme) || "blob".equals(scheme)) return false;
+
+        if ("http".equals(scheme) || "https".equals(scheme)) {
+            if (!isOnline()) {
+                showOffline();
+                return true;
+            }
             String path = uri.getPath() != null ? uri.getPath().toLowerCase() : "";
             if (path.matches(".*\\.(jpg|jpeg|png|gif|webp|mp4|webm|mp3|wav|ogg|pdf|zip|rar|doc|docx|xls|xlsx|txt|apk)$")) {
                 enqueueDownload(uri.toString(), null, null);
                 return true;
             }
-            if (view != null) view.loadUrl(uri.toString());
-            return true;
+            return false;
         }
+
+        // tel:, mailto:, sms:, intent:, tg:, bazaar:, myket: … used to be silently swallowed.
+        openExternal(uri);
         return true;
+    }
+
+    private void openExternal(Uri uri) {
+        try {
+            Intent intent;
+            if ("intent".equalsIgnoreCase(uri.getScheme())) {
+                intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME);
+                intent.addCategory(Intent.CATEGORY_BROWSABLE);
+                intent.setComponent(null);
+                intent.setSelector(null);
+                try {
+                    startActivity(intent);
+                } catch (ActivityNotFoundException e) {
+                    String fallback = intent.getStringExtra("browser_fallback_url");
+                    if (fallback != null && !fallback.isEmpty()) webView.loadUrl(fallback);
+                    else Toast.makeText(this, R.string.no_app_to_open, Toast.LENGTH_SHORT).show();
+                }
+                return;
+            }
+            intent = new Intent(Intent.ACTION_VIEW, uri);
+            startActivity(intent);
+        } catch (ActivityNotFoundException | URISyntaxException e) {
+            Toast.makeText(this, R.string.no_app_to_open, Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void handleWebPermission(PermissionRequest request) {
@@ -376,6 +484,7 @@ public class MainActivity extends AppCompatActivity {
             request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
             return;
         }
+        if (pendingWebPermissionRequest != null) pendingWebPermissionRequest.deny();
         pendingWebPermissionRequest = request;
         ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, REQ_WEB_PERMISSIONS);
     }
@@ -392,11 +501,9 @@ public class MainActivity extends AppCompatActivity {
                 pendingWebPermissionRequest.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
             } else {
                 pendingWebPermissionRequest.deny();
+                Toast.makeText(this, R.string.mic_required, Toast.LENGTH_LONG).show();
             }
             pendingWebPermissionRequest = null;
-        } else if (requestCode == REQ_MIC_ON_START) {
-            if (hasMicPermission()) webView.loadUrl(SITE_URL);
-            else Toast.makeText(this, R.string.mic_required, Toast.LENGTH_LONG).show();
         } else if (requestCode == REQ_STORAGE && pendingDownloadUrl != null) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 enqueueDownload(pendingDownloadUrl, pendingDownloadDisposition, pendingDownloadMime);
@@ -427,28 +534,26 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
-    public void onBackPressed() {
-        if (offlineOverlay != null && offlineOverlay.getVisibility() == View.VISIBLE) {
-            finish();
-            return;
-        }
-        if (webView != null && webView.canGoBack()) webView.goBack();
-        else super.onBackPressed();
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (webView != null) webView.saveState(outState);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (customView == null) showSystemBars();
+        if (webView != null) webView.onResume();
         if (isOnline() && offlineOverlay != null && offlineOverlay.getVisibility() == View.VISIBLE) {
             hideOffline();
-            if (webView.getUrl() == null || webView.getUrl().isEmpty()) webView.loadUrl(SITE_URL);
-            else webView.reload();
+            loadOrReload();
         }
     }
 
     @Override
     protected void onPause() {
         CookieManager.getInstance().flush();
+        if (webView != null) webView.onPause();
         super.onPause();
     }
 
@@ -456,6 +561,13 @@ public class MainActivity extends AppCompatActivity {
     protected void onDestroy() {
         if (downloadReceiver != null) {
             try { unregisterReceiver(downloadReceiver); } catch (Exception ignored) {}
+        }
+        if (billing != null) billing.disconnect();
+        if (webView != null) {
+            webView.stopLoading();
+            webView.setWebChromeClient(null);
+            webView.destroy();
+            webView = null;
         }
         super.onDestroy();
     }
@@ -466,7 +578,8 @@ public class MainActivity extends AppCompatActivity {
             runOnUiThread(() -> {
                 String disposition = null;
                 if (suggestedName != null && !suggestedName.isEmpty()) {
-                    disposition = "attachment; filename=\"" + suggestedName + "\"";
+                    String safe = suggestedName.replaceAll("[\"\\\\/\\r\\n]", "_");
+                    disposition = "attachment; filename=\"" + safe + "\"";
                 }
                 enqueueDownload(url, disposition, null);
             });

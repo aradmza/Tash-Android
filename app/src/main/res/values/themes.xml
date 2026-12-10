@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- حالت عادی: نوار وضعیت و نوار ناوبری همیشه دیده می‌شوند -->
     <style name="Theme.Tash" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="android:windowBackground">#111318</item>
-        <item name="android:statusBarColor">#111318</item>
-        <item name="android:navigationBarColor">#111318</item>
-        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowBackground">@color/tash_bg</item>
+        <item name="android:statusBarColor">@color/tash_bg</item>
+        <item name="android:navigationBarColor">@color/tash_bg</item>
+        <item name="android:windowFullscreen">false</item>
+        <item name="android:windowTranslucentStatus">false</item>
+        <item name="android:windowTranslucentNavigation">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
     </style>
 </resources>

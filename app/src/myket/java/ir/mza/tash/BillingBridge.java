@@ -7,7 +7,7 @@ import ir.myket.billingclient.IabHelper;
 import ir.myket.billingclient.util.Purchase;
 
 /**
- * Billing bridge for Myket (and future Bazaar).
+ * Billing bridge for Myket (Bazaar has its own stub in src/bazaar).
  * Call from web: TashBilling.purchase("premium-1m")
  */
 public class BillingBridge {
@@ -21,7 +21,6 @@ public class BillingBridge {
     }
 
     private void init() {
-        if (!"myket".equals(BuildConfig.MARKET)) return;
         if (BuildConfig.IAB_PUBLIC_KEY == null || BuildConfig.IAB_PUBLIC_KEY.isEmpty()
                 || BuildConfig.IAB_PUBLIC_KEY.contains("PUT_YOUR")) {
             return;
@@ -37,8 +36,8 @@ public class BillingBridge {
     @JavascriptInterface
     public void purchase(String sku) {
         activity.runOnUiThread(() -> {
-            if (!"myket".equals(BuildConfig.MARKET) || mHelper == null) {
-                Toast.makeText(activity, "درگاه فقط برای مایکت", Toast.LENGTH_SHORT).show();
+            if (mHelper == null) {
+                Toast.makeText(activity, "درگاه مایکت آماده نیست", Toast.LENGTH_SHORT).show();
                 return;
             }
             mHelper.launchPurchaseFlow(activity, sku, (result, purchase) -> {
