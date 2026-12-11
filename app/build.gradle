@@ -10,8 +10,8 @@ android {
         applicationId "ir.mza.tash"
         minSdk 21
         targetSdk 34
-        versionCode 26
-        versionName "1.4.9"
+        versionCode 27
+        versionName "1.5.0"
     }
 
     flavorDimensions "market"
@@ -19,7 +19,7 @@ android {
         myket {
             dimension "market"
             buildConfigField "String", "MARKET", "\"myket\""
-            buildConfigField "String", "IAB_PUBLIC_KEY", "\"PUT_YOUR_MYKET_RSA_PUBLIC_KEY_HERE\""
+            buildConfigField "String", "IAB_PUBLIC_KEY", "\"MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCUFKTEL3Zr9bVXDG8tAp275PdTW2Q4vZWyBdAgo9haA4uu3hMsGex858jpL48Vs9XQ4ntVPQuCqdYk8pfsF6Wc/+MVsUUksdlehp28IuHLHd/OsC+3JMe+cki19fpLOWFqodIRxd4VjAh7+hXwN3o3epqm7ogZqaG5PU+pcY+4rwIDAQAB\""
             manifestPlaceholders = [
                 marketApplicationId: "ir.mservices.market",
                 marketBindAddress  : "ir.mservices.market.InAppBillingService.BIND",

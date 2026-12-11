@@ -117,8 +117,10 @@ public class MainActivity extends AppCompatActivity {
         settings.setAllowContentAccess(true);
 
         webView.addJavascriptInterface(new TashDownloadBridge(), "TashAndroid");
-        billing = new BillingBridge(this);
+        billing = new BillingBridge(this, webView);
         webView.addJavascriptInterface(billing, "TashBilling");
+        // window.TashPay (payment helper for tashweb.ir) before the site's scripts run.
+        final boolean payShimAtStart = BillingWeb.installDocumentStartScript(webView);
 
         webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) ->
                 enqueueDownload(url, contentDisposition, mimeType));
@@ -138,6 +140,7 @@ public class MainActivity extends AppCompatActivity {
                                 + "window.open=function(u){if(u)location.href=u;return null;};"
                                 + "window.TashAndroid && (window.tashDownload = function(url, name){ try { TashAndroid.download(url, name || ''); } catch(e){} });",
                         null);
+                if (!payShimAtStart && BillingWeb.isTrusted(url)) view.evaluateJavascript(BillingWeb.SHIM, null);
                 CookieManager.getInstance().flush();
             }
 
