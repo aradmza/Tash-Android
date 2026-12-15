@@ -367,6 +367,70 @@ public class MainActivity extends AppCompatActivity {
                 || mime.equals("application/pdf");
     }
 
+    /**
+     * Picks the real file name for a download so it never ends up as ".bin":
+     * 1) the site's own "name" query parameter (keeps Persian names),
+     * 2) RFC 5987 filename*=UTF-8''..., 3) plain filename="...", 4) URLUtil fallback;
+     * then makes sure the extension matches the MIME type.
+     */
+    private String resolveFileName(String url, String contentDisposition, String mimeType) {
+        String name = null;
+        try {
+            Uri u = Uri.parse(url);
+            if ("download_media".equals(u.getQueryParameter("action"))) {
+                name = u.getQueryParameter("name");
+                if (name != null && (name.isEmpty() || "file".equals(name))) name = null;
+            }
+        } catch (Exception ignored) { }
+        if (name == null && contentDisposition != null) {
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("filename\\*\\s*=\\s*(?:UTF-8|utf-8)''([^;]+)", java.util.regex.Pattern.CASE_INSENSITIVE)
+                    .matcher(contentDisposition);
+            if (m.find()) {
+                try { name = java.net.URLDecoder.decode(m.group(1).trim().replace("+", "%2B"), "UTF-8"); }
+                catch (Exception ignored) { }
+            }
+            if (name == null) {
+                m = java.util.regex.Pattern
+                        .compile("filename\\s*=\\s*\"?([^\";]+)\"?", java.util.regex.Pattern.CASE_INSENSITIVE)
+                        .matcher(contentDisposition);
+                if (m.find()) name = m.group(1).trim();
+            }
+        }
+        if (name == null || name.isEmpty()) name = URLUtil.guessFileName(url, contentDisposition, mimeType);
+        if (name == null || name.isEmpty()) name = "tash_file";
+        name = name.replaceAll("[\\\\/:*?\"<>|\\r\\n\\t]", "_").trim();
+        if (name.length() > 150) name = name.substring(0, 150);
+
+        // the server always puts the stored file's real extension in filename="..."
+        if (contentDisposition != null) {
+            java.util.regex.Matcher dm = java.util.regex.Pattern
+                    .compile("filename\\s*=\\s*\"?[^\";]*\\.([A-Za-z0-9]{1,8})\"?", java.util.regex.Pattern.CASE_INSENSITIVE)
+                    .matcher(contentDisposition);
+            if (dm.find()) {
+                String realExt = dm.group(1).toLowerCase(java.util.Locale.ROOT);
+                int d0 = name.lastIndexOf('.');
+                String e0 = d0 > 0 ? name.substring(d0 + 1).toLowerCase(java.util.Locale.ROOT) : "";
+                boolean jpg = (e0.equals("jpg") || e0.equals("jpeg")) && (realExt.equals("jpg") || realExt.equals("jpeg"));
+                if (!realExt.equals("bin") && !e0.equals(realExt) && !jpg) {
+                    name = (e0.equals("bin") ? name.substring(0, d0) : name) + "." + realExt;
+                }
+            }
+        }
+
+        String cleanMime = mimeType == null ? "" : mimeType.split(";")[0].trim().toLowerCase(java.util.Locale.ROOT);
+        String mimeExt = cleanMime.isEmpty() || "application/octet-stream".equals(cleanMime) ? null
+                : android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(cleanMime);
+        int dot = name.lastIndexOf('.');
+        String curExt = dot > 0 && dot < name.length() - 1 ? name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT) : "";
+        if (curExt.equals("bin") && mimeExt != null) {
+            name = name.substring(0, dot) + "." + mimeExt;
+        } else if (curExt.isEmpty() && mimeExt != null) {
+            name = name + "." + mimeExt;
+        }
+        return name;
+    }
+
     private void enqueueDownload(String url, String contentDisposition, String mimeType) {
         if (url == null || url.isEmpty()) return;
         if (!isOnline()) {
@@ -378,8 +442,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        String fileName = URLUtil.guessFileName(url, contentDisposition, mimeType);
-        if (fileName == null || fileName.isEmpty()) fileName = "tash_file";
+        String fileName = resolveFileName(url, contentDisposition, mimeType);
 
         if (needsStoragePermission()) {
             pendingDownloadUrl = url;
