@@ -115,6 +115,11 @@ public class MainActivity extends AppCompatActivity {
         // The site never needs local file:// access; uploads go through content:// URIs.
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(true);
+        // Lets tashweb.ir know which store build this is (Myket build => Myket in-app payment only).
+        String ua = settings.getUserAgentString();
+        String tag = " TashApp/" + BuildConfig.VERSION_NAME + " TashMarket/" + BuildConfig.MARKET;
+        if (ua == null) ua = "";
+        if (!ua.contains("TashMarket/")) settings.setUserAgentString(ua + tag);
 
         webView.addJavascriptInterface(new TashDownloadBridge(), "TashAndroid");
         billing = new BillingBridge(this, webView);
