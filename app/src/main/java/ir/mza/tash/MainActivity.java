@@ -539,42 +539,63 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    // Microphone (voice messages, meetings) and camera (video meetings).
     private void handleWebPermission(PermissionRequest request) {
-        boolean wantsAudio = false;
+        java.util.List<String> wanted = new java.util.ArrayList<>();
+        java.util.List<String> missing = new java.util.ArrayList<>();
         for (String resource : request.getResources()) {
             if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
-                wantsAudio = true;
-                break;
+                wanted.add(resource);
+                if (!hasPermission(Manifest.permission.RECORD_AUDIO)) missing.add(Manifest.permission.RECORD_AUDIO);
+            } else if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
+                wanted.add(resource);
+                if (!hasPermission(Manifest.permission.CAMERA)) missing.add(Manifest.permission.CAMERA);
             }
         }
-        if (!wantsAudio) {
+        if (wanted.isEmpty()) {
             request.deny();
             return;
         }
-        if (hasMicPermission()) {
-            request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+        if (missing.isEmpty()) {
+            request.grant(wanted.toArray(new String[0]));
             return;
         }
         if (pendingWebPermissionRequest != null) pendingWebPermissionRequest.deny();
         pendingWebPermissionRequest = request;
-        ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, REQ_WEB_PERMISSIONS);
+        ActivityCompat.requestPermissions(this, missing.toArray(new String[0]), REQ_WEB_PERMISSIONS);
+    }
+
+    private boolean hasPermission(String permission) {
+        return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED;
     }
 
     private boolean hasMicPermission() {
-        return ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        return hasPermission(Manifest.permission.RECORD_AUDIO);
+    }
+
+    // Grant whatever the user allowed (e.g. microphone only if the camera was refused).
+    private void finishWebPermission() {
+        PermissionRequest request = pendingWebPermissionRequest;
+        pendingWebPermissionRequest = null;
+        if (request == null) return;
+        java.util.List<String> ok = new java.util.ArrayList<>();
+        boolean audioRefused = false;
+        for (String resource : request.getResources()) {
+            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
+                if (hasPermission(Manifest.permission.RECORD_AUDIO)) ok.add(resource); else audioRefused = true;
+            } else if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
+                if (hasPermission(Manifest.permission.CAMERA)) ok.add(resource);
+            }
+        }
+        if (ok.isEmpty()) request.deny(); else request.grant(ok.toArray(new String[0]));
+        if (audioRefused) Toast.makeText(this, R.string.mic_required, Toast.LENGTH_LONG).show();
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_WEB_PERMISSIONS && pendingWebPermissionRequest != null) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                pendingWebPermissionRequest.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
-            } else {
-                pendingWebPermissionRequest.deny();
-                Toast.makeText(this, R.string.mic_required, Toast.LENGTH_LONG).show();
-            }
-            pendingWebPermissionRequest = null;
+            finishWebPermission();
         } else if (requestCode == REQ_STORAGE && pendingDownloadUrl != null) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 enqueueDownload(pendingDownloadUrl, pendingDownloadDisposition, pendingDownloadMime);
