@@ -248,10 +248,8 @@ public class MainActivity extends AppCompatActivity {
 
         registerDownloadReceiver();
 
-        if (!isOnline()) {
-            showOffline();
-            return;
-        }
+        // Load even without internet: the site's service worker shows the saved chats.
+        // The offline screen appears only if there is nothing saved (onReceivedError).
         // The site opens straight away; the microphone is asked for only when the user records audio.
         if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
             webView.loadUrl(SITE_URL);
